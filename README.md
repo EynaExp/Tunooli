@@ -8,13 +8,15 @@ Ligolo-ng's operational model (proxy + agent, console, TUN routing, chained pivo
 
 ```sh
 # Terminal 1 — proxy (prints PSK + SERVER_KEY; auto-generates both)
-./tunooli proxy --socks 127.0.0.1:1080
+sudo ./tunooli proxy --socks 127.0.0.1:1080
 
 # Terminal 2 — agent (paste PSK and SERVER_KEY)
 ./tunooli agent -c <proxy-ip>:443 -p <PSK> --pin <SERVER_KEY>
 ```
 
 Point tools at `127.0.0.1:1080` (SOCKS5). `./tunooli` builds release binaries automatically on first run.
+
+**No root?** Use an unprivileged port on both sides: `./tunooli proxy -l 0.0.0.0:8443 --socks 127.0.0.1:1080` and `./tunooli agent -c <proxy-ip>:8443 ...`. Alternatively grant the capability once: `sudo setcap cap_net_bind_service=+ep ./target/release/tunooli-proxy` (Linux), then bind 443 without sudo.
 
 For a local lab without TLS: add `--carrier ws` to both commands.
 

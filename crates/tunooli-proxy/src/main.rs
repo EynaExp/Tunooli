@@ -139,7 +139,16 @@ async fn run(args: Args) -> Result<(), String> {
         decoy_body,
     })
     .await
-    .map_err(|err| err.to_string())?;
+    .map_err(|err| {
+        if args.listen.port() < 1024 && err.to_string().contains("Permission denied") {
+            format!(
+                "cannot bind privileged port {} as a normal user: run with sudo, use -l 0.0.0.0:8443, or grant CAP_NET_BIND_SERVICE (sudo setcap cap_net_bind_service=+ep ./target/release/tunooli-proxy); details: {err}",
+                args.listen.port()
+            )
+        } else {
+            err.to_string()
+        }
+    })?;
 
     let engine = Engine::new(Role::Proxy, profile.clone());
     println!(
