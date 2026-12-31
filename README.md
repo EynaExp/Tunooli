@@ -82,6 +82,21 @@ tools ──SOCKS5 / TUN──▶ tunooli-proxy ──(profile-shaped H3 or WS)�
 | `tunooli-core` | Bidirectional per-session flow engine, SOCKS5, forwards, chained listeners, `tun` + `smoltcp` L3 userspace stack, keepalive, reconnect epoch |
 | `tunooli-proxy` / `tunooli-agent` | CLIs |
 
+## Prebuilt binaries
+
+Release `v0.1.0` on this private repo contains per-platform archives with both binaries, the `./tunooli` / `tunooli.bat` launcher, `profiles/`, `decoy/`, and docs:
+
+| Archive | Platform |
+|---|---|
+| `linux-x86_64.tar.gz` / `linux-x86_64-static.tar.gz` | Linux x86-64 (glibc / static musl) |
+| `linux-arm64.tar.gz` / `linux-arm64-static.tar.gz` | Linux ARM64 (Raspberry Pi 4/5, ARM cloud) |
+| `linux-armv7.tar.gz` | Linux ARMv7 (Raspberry Pi 2/3, ARM boards) |
+| `linux-x86.tar.gz` | Linux 32-bit x86 |
+| `windows-x86_64.zip` / `windows-x86.zip` | Windows 64-bit / 32-bit (uses Wintun for TUN) |
+| `macos-arm64.tar.gz` / `macos-x86_64.tar.gz` | macOS Apple Silicon / Intel |
+
+Prebuilt binaries are on the private repo so release assets stay private. `scripts/build-all.sh` documents the cross-build toolchain matrix.
+
 ## Build & test
 
 `rust-toolchain.toml` pins Rust 1.93.0.
