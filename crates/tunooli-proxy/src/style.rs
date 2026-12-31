@@ -135,7 +135,7 @@ pub fn prompt(active: Option<&str>) -> String {
                 lead,
                 "[Agent : ".cyan().bold(),
                 label,
-                "»".green().bold()
+                "» ".green().bold()
             )
         }
         None => format!("{} {} ", lead, "Tunooli »".cyan().bold()),
