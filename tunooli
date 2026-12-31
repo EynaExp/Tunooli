@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Easy entry point for Tunooli (auto-builds release binaries on first run).
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+BIN="$ROOT/target/release"
+
+if [ ! -x "$BIN/tunooli-proxy" ] || [ ! -x "$BIN/tunooli-agent" ]; then
+  echo "building Tunooli (first run)..." >&2
+  (cd "$ROOT" && cargo build --release --quiet)
+fi
+
+case "${1:-}" in
+  proxy) shift; exec "$BIN/tunooli-proxy" "$@" ;;
+  agent) shift; exec "$BIN/tunooli-agent" "$@" ;;
+  test)  shift; (cd "$ROOT" && cargo test --workspace "$@") ;;
+  build) (cd "$ROOT" && cargo build --release) ;;
+  *) cat <<'EOF'
+Tunooli - profile-driven reverse tunneling (proxy + agent)
+
+Quick start:
+  ./tunooli proxy --socks 127.0.0.1:1080
+  ./tunooli agent -c <proxy-ip>:443 -p <PSK> --pin <SERVER_KEY>
+
+Other modes:
+  ./tunooli proxy --carrier ws -l 0.0.0.0:443 --socks 127.0.0.1:1080   # local/lab
+  sudo ./tunooli proxy --tun tun0 --tun-addr 10.10.0.1/30 --route 10.0.0.0/24
+  ./tunooli agent -b 0.0.0.0:11601 -p <PSK> --pin <SERVER_KEY>         # bind mode
+  ./tunooli proxy --exec "connect_agent <agent-ip>:11601; sessions"
+
+Run './tunooli proxy --help' or './tunooli agent --help' for all flags.
+EOF
+     ;;
+esac

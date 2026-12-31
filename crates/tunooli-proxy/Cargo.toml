@@ -1,0 +1,17 @@
+[package]
+name = "tunooli-proxy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+clap = { version = "4", features = ["derive", "env"] }
+hex.workspace = true
+tokio = { version = "1", features = ["full"] }
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tunooli-core = { path = "../tunooli-core" }
+tunooli-profile = { path = "../tunooli-profile" }
+tunooli-proto = { path = "../tunooli-proto" }
+tunooli-transport = { path = "../tunooli-transport" }
+x25519-dalek.workspace = true

@@ -1,0 +1,19 @@
+[package]
+name = "tunooli-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bytes = "1"
+hex.workspace = true
+rand.workspace = true
+smoltcp = { version = "0.12", default-features = false, features = ["medium-ip", "socket-tcp", "proto-ipv4", "std", "log"] }
+thiserror.workspace = true
+tun = { version = "0.7", features = ["async"] }
+tokio = { version = "1", features = ["full"] }
+tracing.workspace = true
+tunooli-profile = { path = "../tunooli-profile" }
+tunooli-proto = { path = "../tunooli-proto" }
+tunooli-transport = { path = "../tunooli-transport" }
+x25519-dalek.workspace = true

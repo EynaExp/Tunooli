@@ -1,0 +1,18 @@
+[profile]
+name = "h3-cdn"
+carrier = "webtransport"
+sni = "assets.example-cdn.net"
+alpn = ["h3"]
+path = "/v2/assets/chunk"
+tls = { ech = true }
+
+[shape]
+padding_bucket = 256
+idle_ping_ms = [4000, 9000]
+rate_limit_kbps = 120
+chaff = false
+
+[decoy]
+status = 200
+content_type = "text/html; charset=utf-8"
+body_file = "decoy/index.html"

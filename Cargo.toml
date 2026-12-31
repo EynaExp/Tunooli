@@ -1,0 +1,30 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/tunooli-profile",
+    "crates/tunooli-proto",
+    "crates/tunooli-transport",
+    "crates/tunooli-core",
+    "crates/tunooli-proxy",
+    "crates/tunooli-agent",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Profile-driven reverse tunneling platform for authorized penetration testing"
+
+[workspace.dependencies]
+chacha20poly1305 = "0.10"
+getrandom = "0.3"
+hex = "0.4"
+hkdf = "0.12"
+hmac = "0.12"
+rand = "0.9"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+thiserror = "2"
+toml = "0.9"
+tracing = "0.1"
+x25519-dalek = { version = "2", features = ["static_secrets", "getrandom"] }
