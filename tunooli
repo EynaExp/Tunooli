@@ -3,8 +3,9 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 BIN="$ROOT/target/release"
-
-if [ ! -x "$BIN/tunooli-proxy" ] || [ ! -x "$BIN/tunooli-agent" ]; then
+if [ -x "$ROOT/tunooli-proxy" ] && [ -x "$ROOT/tunooli-agent" ]; then
+  BIN="$ROOT"
+elif [ ! -x "$BIN/tunooli-proxy" ] || [ ! -x "$BIN/tunooli-agent" ]; then
   echo "building Tunooli (first run)..." >&2
   (cd "$ROOT" && cargo build --release --quiet)
 fi
