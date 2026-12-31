@@ -2,6 +2,7 @@
 //! SOCKS5 proxy, local TCP forwards, and a privileged TUN interface for L3.
 
 use clap::Parser;
+use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -287,7 +288,12 @@ async fn console_loop(ctx: Context, exec: Option<String>) {
             }
         }
     });
-    while let Some(line) = rx.recv().await {
+    loop {
+        print!("CMD> ");
+        let _ = std::io::stdout().flush();
+        let Some(line) = rx.recv().await else {
+            break;
+        };
         match execute(&ctx, line.trim()).await {
             Ok(true) => break,
             Ok(false) => {}
