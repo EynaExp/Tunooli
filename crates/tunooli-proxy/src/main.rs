@@ -1,8 +1,11 @@
 //! Tunooli proxy: accepts reverse agent connections and exposes a console,
 //! SOCKS5 proxy, local TCP forwards, and a privileged TUN interface for L3.
 
+mod style;
+
 use clap::Parser;
-use std::io::Write;
+use colored::Colorize;
+use std::io::{IsTerminal, Write};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -87,14 +90,7 @@ struct Context {
 #[tokio::main]
 async fn main() {
     let args = Args::parse();
-    let level = if args.quiet { "warn" } else { "info" };
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(level)),
-        )
-        .with_target(false)
-        .init();
+    style::init_tracing(args.quiet);
 
     if let Err(err) = run(args).await {
         eprintln!("error: {err}");
@@ -152,15 +148,22 @@ async fn run(args: Args) -> Result<(), String> {
     })?;
 
     let engine = Engine::new(Role::Proxy, profile.clone());
-    println!(
-        "Tunooli proxy on {} ({:?})",
-        listener.local_addr(),
-        profile.profile.carrier
+    if std::io::stdout().is_terminal() {
+        style::banner();
+    }
+    let psk_hex = hex::encode(psk);
+    let server_key_hex = hex::encode(identity.public.as_bytes());
+    style::credential_box(
+        &listener.local_addr().to_string(),
+        &format!("{:?}", profile.profile.carrier),
+        &psk_hex,
+        &server_key_hex,
     );
-    println!("PSK={}", hex::encode(psk));
-    println!("SERVER_KEY={}", hex::encode(identity.public.as_bytes()));
     if profile.profile.carrier == tunooli_profile::CarrierKind::WsH2 && !has_tls {
-        eprintln!("warning: ws carrier without TLS is for local/lab use only");
+        eprintln!(
+            "{}",
+            style::warn("ws carrier without TLS is for local/lab use only")
+        );
     }
 
     let ctx = Context {
@@ -204,7 +207,10 @@ async fn run(args: Args) -> Result<(), String> {
             loop {
                 if let Some(sid) = engine.active_session_id().await {
                     engine.routes.lock().await.add(network, prefix, sid);
-                    println!("route {route} -> [{sid}]");
+                    println!(
+                        "{}",
+                        style::ok(&format!("route {} -> [{}]", route.cyan(), sid))
+                    );
                     break;
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -232,7 +238,10 @@ async fn run(args: Args) -> Result<(), String> {
             {
                 tracing::error!("forward {bind}={target}: {err}");
             } else {
-                println!("forward {bind} -> {target}");
+                println!(
+                    "{}",
+                    style::ok(&format!("forward {} -> {}", bind.cyan(), target.yellow()))
+                );
             }
         });
     }
@@ -277,7 +286,7 @@ async fn console_loop(ctx: Context, exec: Option<String>) {
         return;
     }
 
-    println!("type 'help' for commands");
+    println!("{}", style::info("type 'help' for commands"));
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     std::thread::spawn(move || {
         use std::io::BufRead;
@@ -289,7 +298,17 @@ async fn console_loop(ctx: Context, exec: Option<String>) {
         }
     });
     loop {
-        print!("CMD> ");
+        let active_name = match ctx.engine.active_session_id().await {
+            Some(id) => ctx
+                .engine
+                .list_sessions()
+                .await
+                .into_iter()
+                .find(|(sid, _)| *sid == id)
+                .map(|(_, name)| name),
+            None => None,
+        };
+        print!("{}", style::prompt(active_name.as_deref()));
         let _ = std::io::stdout().flush();
         let Some(line) = rx.recv().await else {
             break;
@@ -297,7 +316,7 @@ async fn console_loop(ctx: Context, exec: Option<String>) {
         match execute(&ctx, line.trim()).await {
             Ok(true) => break,
             Ok(false) => {}
-            Err(err) => eprintln!("{err}"),
+            Err(err) => eprintln!("{}", style::err(&err)),
         }
     }
 }
@@ -310,17 +329,36 @@ async fn execute(ctx: &Context, line: &str) -> Result<bool, String> {
     let args: Vec<&str> = parts.collect();
     match cmd {
         "help" => {
-            println!(
-                "commands:\n  sessions\n  session <id>\n  socks <addr>\n  forward <local> <host:port>\n  listener_add <bind> <to>\n  listener_list\n  listener_stop <id>\n  connect_agent <host:port>\n  route_add <cidr>\n  route_del <cidr>\n  routes\n  tun_stop\n  quit"
-            );
+            println!("{}", "Commands:".cyan().bold());
+            for (cmd, desc) in [
+                ("sessions", "list connected agents"),
+                ("session <id>", "select active agent"),
+                ("socks <addr>", "start SOCKS5 listener"),
+                ("forward <local> <host:port>", "local TCP forward"),
+                ("listener_add <bind> <to>", "chained pivot listener"),
+                ("listener_list", "list listeners"),
+                ("listener_stop <id>", "stop listener"),
+                ("connect_agent <host:port>", "dial a -bind agent"),
+                ("route_add <cidr>", "route subnet through active agent"),
+                ("route_del <cidr>", "remove route"),
+                ("routes", "list routes"),
+                ("tun_stop", "stop TUN interface"),
+                ("quit", "exit console"),
+            ] {
+                println!("  {:<30} {}", cmd.green().bold(), desc.dimmed());
+            }
         }
         "sessions" => {
             let sessions = ctx.engine.list_sessions().await;
             if sessions.is_empty() {
-                println!("no sessions");
+                println!("{}", style::info("no sessions"));
             }
             for (id, name) in sessions {
-                println!("[{id}] {name}");
+                println!(
+                    "  {} {}",
+                    format!("[{id}]").green().bold(),
+                    name.yellow().bold()
+                );
             }
         }
         "session" => {
@@ -333,7 +371,7 @@ async fn execute(ctx: &Context, line: &str) -> Result<bool, String> {
                 .select_session(id)
                 .await
                 .map_err(|_| "unknown session")?;
-            println!("active session: {id}");
+            println!("{}", style::ok(&format!("active session: [{id}]")));
         }
         "socks" => {
             let addr: SocketAddr = args
@@ -347,7 +385,7 @@ async fn execute(ctx: &Context, line: &str) -> Result<bool, String> {
                     eprintln!("socks5: {err}");
                 }
             });
-            println!("socks5 on {addr}");
+            println!("{}", style::ok(&format!("socks5 listening on {addr}")));
         }
         "forward" => {
             if args.len() != 2 {
@@ -358,7 +396,14 @@ async fn execute(ctx: &Context, line: &str) -> Result<bool, String> {
                 .add_local_listener(args[0].to_string(), args[1].to_string())
                 .await
                 .map_err(|err| err.to_string())?;
-            println!("forward listener #{id}: {} -> {}", args[0], args[1]);
+            println!(
+                "{}",
+                style::ok(&format!(
+                    "forward #{id}: {} -> {}",
+                    args[0].cyan(),
+                    args[1].yellow()
+                ))
+            );
         }
         "listener_add" => {
             if args.len() != 2 {
@@ -382,13 +427,23 @@ async fn execute(ctx: &Context, line: &str) -> Result<bool, String> {
                 .await
                 .map_err(|err| err.to_string())?;
             println!(
-                "listener #{id} requested on agent: {} -> {}",
-                args[0], args[1]
+                "{}",
+                style::ok(&format!(
+                    "listener #{id} requested on agent: {} -> {}",
+                    args[0].cyan(),
+                    args[1].yellow()
+                ))
             );
         }
         "listener_list" => {
             for (id, bind, target) in ctx.engine.list_listeners().await {
-                println!("[{id}] {bind} -> {target}");
+                println!(
+                    "  {} {} {} {}",
+                    format!("[{id}]").green().bold(),
+                    bind.cyan(),
+                    "->".dimmed(),
+                    target.yellow()
+                );
             }
         }
         "listener_stop" => {
@@ -400,7 +455,7 @@ async fn execute(ctx: &Context, line: &str) -> Result<bool, String> {
             if !ctx.engine.stop_listener(id).await {
                 return Err("unknown listener".into());
             }
-            println!("stopped listener #{id}");
+            println!("{}", style::ok(&format!("stopped listener #{id}")));
         }
         "connect_agent" => {
             let addr: SocketAddr = args
@@ -424,7 +479,10 @@ async fn execute(ctx: &Context, line: &str) -> Result<bool, String> {
                 .attach(stream, &ctx.identity, &ctx.psk, Some("bind-agent".into()))
                 .await
                 .map_err(|err| err.to_string())?;
-            println!("connected to bind agent (session {id})");
+            println!(
+                "{}",
+                style::ok(&format!("connected to bind agent (session {id})"))
+            );
         }
         "route_add" => {
             if args.len() != 1 {
@@ -437,7 +495,10 @@ async fn execute(ctx: &Context, line: &str) -> Result<bool, String> {
                 .await
                 .ok_or("no active session")?;
             ctx.engine.routes.lock().await.add(network, prefix, sid);
-            println!("route {} -> session {}", args[0], sid);
+            println!(
+                "{}",
+                style::ok(&format!("route {} -> [{}]", args[0].cyan(), sid))
+            );
         }
         "route_del" => {
             if args.len() != 1 {
@@ -447,18 +508,26 @@ async fn execute(ctx: &Context, line: &str) -> Result<bool, String> {
             if !ctx.engine.routes.lock().await.remove(network, prefix) {
                 return Err("unknown route".into());
             }
-            println!("removed route {}", args[0]);
+            println!(
+                "{}",
+                style::ok(&format!("removed route {}", args[0].cyan()))
+            );
         }
         "routes" => {
             for (network, prefix, sid) in ctx.engine.routes.lock().await.list() {
-                println!("{network}/{prefix} -> [{sid}]");
+                println!(
+                    "  {} {} [{}]",
+                    format!("{network}/{prefix}").cyan(),
+                    "->".dimmed(),
+                    format!("{sid}").green().bold()
+                );
             }
         }
         "tun_stop" => {
             if !ctx.engine.stop_proxy_tun().await {
                 return Err("tun is not running".into());
             }
-            println!("tun stopped");
+            println!("{}", style::ok("tun stopped"));
         }
         "quit" | "exit" => return Ok(true),
         other => return Err(format!("unknown command '{other}' (try 'help')")),
