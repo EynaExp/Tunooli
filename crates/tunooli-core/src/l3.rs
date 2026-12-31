@@ -2,8 +2,8 @@
 //!
 //! Proxy side owns a privileged TUN interface and routes raw IP packets to the
 //! selected agent session. Agent side runs a pure-Rust userspace TCP/IP stack
-//! (`smoltcp`) with AnyIP enabled, so the agent needs **no root and no TUN** —
-//! matching ligolo-ng's core advantage while using our stealth carrier.
+//! (`smoltcp`) with AnyIP enabled, so the agent needs **no root and no TUN**
+//! while using our stealth carrier.
 
 use crate::{CoreError, Engine, TunnelSender};
 use smoltcp::iface::{Config, Interface, SocketSet};

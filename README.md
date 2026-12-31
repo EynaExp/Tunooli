@@ -2,7 +2,7 @@
 
 A **minimal, easy-to-use, profile-driven reverse tunneling framework** for authorized penetration testing, written in Rust.
 
-Ligolo-ng's operational model (proxy + agent, console, TUN routing, chained pivots) with a stealthier wire protocol: **HTTP/3 WebTransport**, WebSocket fallback, HMAC-gated decoy serving, and padded, replay-protected encryption. The agent needs **no root** even in L3/TUN mode.
+A proxy + agent reverse tunneling framework with an interactive console, TUN routing, chained pivots, and a profile-driven stealth wire protocol: **HTTP/3 WebTransport**, WebSocket fallback, HMAC-gated decoy serving, and padded, replay-protected encryption. The agent needs **no root** even in L3/TUN mode.
 
 ## Quick start
 
@@ -22,7 +22,7 @@ For a local lab without TLS: add `--carrier ws` to both commands.
 
 ## Modes & examples
 
-**L3 / TUN (like ligolo-ng, unprivileged agent):**
+**L3 / TUN (unprivileged agent):**
 ```sh
 # On the proxy (needs root / CAP_NET_ADMIN)
 sudo ./Tunooli proxy --tun tunooli0 --tun-addr 10.10.0.1/30 --route 10.0.0.0/24 --socks 127.0.0.1:1080

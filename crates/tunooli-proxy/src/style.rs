@@ -1,4 +1,4 @@
-//! Colored terminal-style console panel inspired by ligolo-ng.
+//! Colored terminal-style console panel.
 
 use colored::Colorize;
 use std::fmt;
