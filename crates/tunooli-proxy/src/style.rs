@@ -1,10 +1,12 @@
-//! Colored console panel styling inspired by ligolo-ng.
+//! Colored terminal-style console panel inspired by ligolo-ng.
 
 use colored::Colorize;
 use std::fmt;
+use std::io;
+use tokio::sync::mpsc;
 use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::fmt::format::Writer;
-use tracing_subscriber::fmt::FormatEvent;
+use tracing_subscriber::fmt::{FormatEvent, MakeWriter};
 
 pub struct PanelFormat {
     start: std::time::Instant,
@@ -66,7 +68,32 @@ where
                 format!("({})", visitor.fields.join(", ")).dimmed()
             )?;
         }
-        writeln!(writer)
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
+pub struct StatusWriter(pub mpsc::UnboundedSender<String>);
+
+impl io::Write for StatusWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let text = String::from_utf8_lossy(buf).trim_end().to_string();
+        if !text.is_empty() {
+            let _ = self.0.send(text);
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> MakeWriter<'a> for StatusWriter {
+    type Writer = StatusWriter;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
     }
 }
 
@@ -93,6 +120,32 @@ pub fn banner() {
         "profile-driven reverse tunneling".dimmed(),
         format!("v{}", env!("CARGO_PKG_VERSION")).yellow().bold()
     );
+}
+
+/// Top terminal status bar.
+pub fn top_bar(addr: &str, carrier: &str) {
+    let line = "═".repeat(58);
+    println!("{}", format!("╔{line}╗").cyan().dimmed());
+    println!(
+        "{} {} {} {} {} {} {} {}",
+        "║".cyan().dimmed(),
+        format!("Tunooli v{}", env!("CARGO_PKG_VERSION"))
+            .cyan()
+            .bold(),
+        "│".dimmed(),
+        format!("LISTEN {addr}").yellow().bold(),
+        "│".dimmed(),
+        carrier.cyan(),
+        "│".dimmed(),
+        "Tab: complete · ↑↓: history".dimmed()
+    );
+    println!("{}", format!("╚{line}╝").cyan().dimmed());
+}
+
+/// Bottom terminal status bar showing the last event/message.
+pub fn bottom_bar(last: &str) -> String {
+    let summary = last.lines().last().unwrap_or(last);
+    format!("{} {}", "┄ last:".cyan().dimmed(), summary.dimmed())
 }
 
 pub fn credential_box(addr: &str, carrier: &str, psk: &str, server_key: &str) {
@@ -126,19 +179,13 @@ pub fn credential_box(addr: &str, carrier: &str, psk: &str, server_key: &str) {
 }
 
 pub fn prompt(active: Option<&str>) -> String {
-    let lead = "CMD>".magenta().bold();
+    let lead = "»".magenta().bold();
     match active {
         Some(name) => {
             let label = format!("{}]", name.yellow().bold());
-            format!(
-                "{} {}{} {}",
-                lead,
-                "[Agent : ".cyan().bold(),
-                label,
-                "» ".green().bold()
-            )
+            format!("{}{} {} ", "[Agent : ".cyan().bold(), label, lead)
         }
-        None => format!("{} {} ", lead, "Tunooli »".cyan().bold()),
+        None => format!("{} {} ", "Tunooli".cyan().bold(), lead),
     }
 }
 
@@ -158,7 +205,7 @@ pub fn err(msg: &str) -> String {
     format!("{} {}", "[-]".red().bold(), msg)
 }
 
-pub fn init_tracing(quiet: bool) {
+pub fn init_tracing(quiet: bool, tx: mpsc::UnboundedSender<String>) {
     let level = if quiet { "warn" } else { "info" };
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(level));
@@ -166,6 +213,6 @@ pub fn init_tracing(quiet: bool) {
         .with_env_filter(filter)
         .with_target(false)
         .event_format(PanelFormat::new())
-        .with_writer(std::io::stderr)
+        .with_writer(StatusWriter(tx))
         .init();
 }

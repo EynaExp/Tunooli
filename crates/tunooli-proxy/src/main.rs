@@ -5,10 +5,17 @@ mod style;
 
 use clap::Parser;
 use colored::Colorize;
-use std::io::{IsTerminal, Write};
+use rustyline::completion::{Completer, Pair};
+use rustyline::error::ReadlineError;
+use rustyline::highlight::Highlighter;
+use rustyline::hint::Hinter;
+use rustyline::validate::Validator;
+use rustyline::ExternalPrinter;
+use rustyline::{Config, Context as RlContext, Editor, Helper};
+use std::io::IsTerminal;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tunooli_core::cli::{load_profile, parse_psk, random_psk, DEFAULT_DECOY};
 use tunooli_core::{Engine, Role};
 use tunooli_profile::Profile;
@@ -90,15 +97,105 @@ struct Context {
 #[tokio::main]
 async fn main() {
     let args = Args::parse();
-    style::init_tracing(args.quiet);
+    let (status_tx, status_rx) = tokio::sync::mpsc::unbounded_channel();
+    style::init_tracing(args.quiet, status_tx);
 
-    if let Err(err) = run(args).await {
-        eprintln!("error: {err}");
+    if let Err(err) = run(args, status_rx).await {
+        eprintln!("{}", style::err(&err));
         std::process::exit(1);
     }
 }
 
-async fn run(args: Args) -> Result<(), String> {
+const COMMANDS: &[&str] = &[
+    "sessions",
+    "session",
+    "socks",
+    "forward",
+    "listener_add",
+    "listener_list",
+    "listener_stop",
+    "connect_agent",
+    "route_add",
+    "route_del",
+    "routes",
+    "tun_stop",
+    "help",
+    "quit",
+];
+
+struct PanelHelper {
+    completions: Arc<Mutex<Vec<String>>>,
+}
+
+impl Completer for PanelHelper {
+    type Candidate = Pair;
+
+    fn complete(
+        &self,
+        line: &str,
+        pos: usize,
+        _ctx: &RlContext<'_>,
+    ) -> rustyline::Result<(usize, Vec<Pair>)> {
+        let upto = &line[..pos];
+        let trailing_space = upto.ends_with(char::is_whitespace);
+        let words: Vec<&str> = upto.split_whitespace().collect();
+        let extra = self
+            .completions
+            .lock()
+            .map_or_else(|_| Vec::new(), |c| c.clone());
+        if words.is_empty() || (!trailing_space && words.len() == 1) {
+            let prefix = if trailing_space { "" } else { words[0] };
+            let mut out = Vec::new();
+            for cmd in COMMANDS {
+                if cmd.starts_with(prefix) {
+                    out.push(Pair {
+                        display: (*cmd).to_string(),
+                        replacement: (*cmd).to_string(),
+                    });
+                }
+            }
+            for item in &extra {
+                if item.starts_with(prefix) {
+                    out.push(Pair {
+                        display: item.clone(),
+                        replacement: item.clone(),
+                    });
+                }
+            }
+            return Ok((0, out));
+        }
+        let prefix = if trailing_space {
+            ""
+        } else {
+            words.last().unwrap_or(&"")
+        };
+        let start = upto.len() - prefix.len();
+        let out = extra
+            .iter()
+            .filter(|item| item.starts_with(prefix))
+            .map(|item| Pair {
+                display: item.clone(),
+                replacement: item.clone(),
+            })
+            .collect();
+        Ok((start, out))
+    }
+}
+
+impl Hinter for PanelHelper {
+    type Hint = String;
+}
+
+impl Highlighter for PanelHelper {}
+
+impl Validator for PanelHelper {}
+
+impl Helper for PanelHelper {}
+
+async fn run(
+    args: Args,
+    status_rx: tokio::sync::mpsc::UnboundedReceiver<String>,
+) -> Result<(), String> {
     let psk = match args.psk {
         Some(hex) => parse_psk(&hex)?,
         None => random_psk(),
@@ -148,17 +245,18 @@ async fn run(args: Args) -> Result<(), String> {
     })?;
 
     let engine = Engine::new(Role::Proxy, profile.clone());
-    if std::io::stdout().is_terminal() {
+    let interactive = std::io::stdout().is_terminal() && args.exec.is_none() && !args.no_console;
+    if interactive {
         style::banner();
     }
     let psk_hex = hex::encode(psk);
     let server_key_hex = hex::encode(identity.public.as_bytes());
-    style::credential_box(
-        &listener.local_addr().to_string(),
-        &format!("{:?}", profile.profile.carrier),
-        &psk_hex,
-        &server_key_hex,
-    );
+    let addr = listener.local_addr().to_string();
+    let carrier = format!("{:?}", profile.profile.carrier);
+    style::credential_box(&addr, &carrier, &psk_hex, &server_key_hex);
+    if interactive {
+        style::top_bar(&addr, &carrier);
+    }
     if profile.profile.carrier == tunooli_profile::CarrierKind::WsH2 && !has_tls {
         eprintln!(
             "{}",
@@ -251,7 +349,7 @@ async fn run(args: Args) -> Result<(), String> {
             .await
             .map_err(|err| format!("signal: {err}"))?;
     } else {
-        console_loop(ctx, args.exec).await;
+        console_loop(ctx, args.exec, interactive, status_rx).await;
     }
     Ok(())
 }
@@ -270,34 +368,126 @@ fn parse_cidr(input: &str) -> Result<(Ipv4Addr, u8), String> {
     Ok((addr, prefix))
 }
 
-async fn console_loop(ctx: Context, exec: Option<String>) {
+type Printer = Option<Box<dyn ExternalPrinter + Send>>;
+
+macro_rules! emitln {
+    ($p:expr, $($arg:tt)*) => {{
+        let text = format!($($arg)*);
+        if let Some(printer) = $p.as_mut() {
+            let _ = printer.print(format!("{text}\n"));
+        } else {
+            println!("{text}");
+        }
+    }};
+}
+
+async fn console_loop(
+    ctx: Context,
+    exec: Option<String>,
+    interactive: bool,
+    mut status_rx: tokio::sync::mpsc::UnboundedReceiver<String>,
+) {
+    let mut printer: Printer = None;
+    let completions: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let (line_tx, mut line_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+
     if let Some(commands) = exec {
         for raw in commands.split([';', '\n']) {
             let line = raw.trim();
             if line.is_empty() {
                 continue;
             }
-            match execute(&ctx, line).await {
+            match execute(&ctx, line, &mut printer).await {
                 Ok(true) => break,
                 Ok(false) => {}
-                Err(err) => eprintln!("{err}"),
+                Err(err) => eprintln!("{}", style::err(&err)),
             }
         }
         return;
     }
 
-    println!("{}", style::info("type 'help' for commands"));
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
-    std::thread::spawn(move || {
-        use std::io::BufRead;
-        let stdin = std::io::stdin();
-        for line in stdin.lock().lines().map_while(Result::ok) {
-            if tx.send(line).is_err() {
-                break;
+    let (prompt_tx, prompt_rx) = std::sync::mpsc::channel::<String>();
+    if interactive {
+        let (printer_tx, printer_rx) = tokio::sync::oneshot::channel::<Printer>();
+        let completions = Arc::clone(&completions);
+        std::thread::spawn(move || {
+            let cfg = Config::builder()
+                .completion_type(rustyline::CompletionType::List)
+                .auto_add_history(true)
+                .build();
+            let mut rl = match Editor::<PanelHelper, _>::with_config(cfg) {
+                Ok(rl) => rl,
+                Err(err) => {
+                    eprintln!("console: {err}");
+                    let _ = printer_tx.send(None);
+                    return;
+                }
+            };
+            rl.set_helper(Some(PanelHelper { completions }));
+            let ext = rl
+                .create_external_printer()
+                .ok()
+                .map(|p| Box::new(p) as Box<dyn ExternalPrinter + Send>);
+            let _ = printer_tx.send(ext);
+            let history =
+                std::env::var("HOME").unwrap_or_else(|_| ".".into()) + "/.tunooli_history";
+            let _ = rl.load_history(&history);
+            for prompt in prompt_rx {
+                match rl.readline(&prompt) {
+                    Ok(line) => {
+                        if !line.trim().is_empty() {
+                            let _ = rl.add_history_entry(line.as_str());
+                        }
+                        if line_tx.send(line).is_err() {
+                            break;
+                        }
+                    }
+                    Err(ReadlineError::Interrupted | ReadlineError::Eof) => {
+                        let _ = line_tx.send("quit".to_string());
+                        break;
+                    }
+                    Err(err) => {
+                        eprintln!("readline: {err}");
+                        break;
+                    }
+                }
+            }
+            let _ = rl.save_history(&history);
+        });
+        printer = printer_rx.await.ok().flatten();
+    } else {
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            let stdin = std::io::stdin();
+            for line in stdin.lock().lines().map_while(Result::ok) {
+                if line_tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+
+    emitln!(&mut printer, "{}", style::info("type 'help' for commands"));
+    let mut last: String;
+
+    loop {
+        {
+            let mut items = vec![
+                "127.0.0.1:1080".to_string(),
+                "0.0.0.0:11601".to_string(),
+                "10.0.0.0/24".to_string(),
+            ];
+            for (id, _) in ctx.engine.list_sessions().await {
+                items.push(id.to_string());
+            }
+            for (id, _, _) in ctx.engine.list_listeners().await {
+                items.push(id.to_string());
+            }
+            if let Ok(mut guard) = completions.lock() {
+                *guard = items;
             }
         }
-    });
-    loop {
+
         let active_name = match ctx.engine.active_session_id().await {
             Some(id) => ctx
                 .engine
@@ -308,20 +498,42 @@ async fn console_loop(ctx: Context, exec: Option<String>) {
                 .map(|(_, name)| name),
             None => None,
         };
-        print!("{}", style::prompt(active_name.as_deref()));
-        let _ = std::io::stdout().flush();
-        let Some(line) = rx.recv().await else {
-            break;
-        };
-        match execute(&ctx, line.trim()).await {
-            Ok(true) => break,
-            Ok(false) => {}
-            Err(err) => eprintln!("{}", style::err(&err)),
+        if interactive {
+            let _ = prompt_tx.send(style::prompt(active_name.as_deref()));
+        }
+
+        tokio::select! {
+            Some(msg) = status_rx.recv() => {
+                last = msg;
+                if interactive {
+                    emitln!(&mut printer, "{}", style::bottom_bar(&last));
+                    let _ = prompt_tx.send(style::prompt(active_name.as_deref()));
+                } else {
+                    eprintln!("{last}");
+                }
+            }
+            line = line_rx.recv() => {
+                let Some(line) = line else { break };
+                match execute(&ctx, line.trim(), &mut printer).await {
+                    Ok(true) => break,
+                    Ok(false) => {
+                        let summary = format!("ok: {}", line.trim());
+                        last = summary;
+                    }
+                    Err(err) => {
+                        last = format!("error: {err}");
+                        emitln!(&mut printer, "{}", style::err(&err));
+                    }
+                }
+                if interactive {
+                    emitln!(&mut printer, "{}", style::bottom_bar(&last));
+                }
+            }
         }
     }
 }
 
-async fn execute(ctx: &Context, line: &str) -> Result<bool, String> {
+async fn execute(ctx: &Context, line: &str, printer: &mut Printer) -> Result<bool, String> {
     let mut parts = line.split_whitespace();
     let Some(cmd) = parts.next() else {
         return Ok(false);
@@ -329,7 +541,7 @@ async fn execute(ctx: &Context, line: &str) -> Result<bool, String> {
     let args: Vec<&str> = parts.collect();
     match cmd {
         "help" => {
-            println!("{}", "Commands:".cyan().bold());
+            emitln!(printer, "{}", "Commands:".cyan().bold());
             for (cmd, desc) in [
                 ("sessions", "list connected agents"),
                 ("session <id>", "select active agent"),
@@ -345,16 +557,17 @@ async fn execute(ctx: &Context, line: &str) -> Result<bool, String> {
                 ("tun_stop", "stop TUN interface"),
                 ("quit", "exit console"),
             ] {
-                println!("  {:<30} {}", cmd.green().bold(), desc.dimmed());
+                emitln!(printer, "  {:<30} {}", cmd.green().bold(), desc.dimmed());
             }
         }
         "sessions" => {
             let sessions = ctx.engine.list_sessions().await;
             if sessions.is_empty() {
-                println!("{}", style::info("no sessions"));
+                emitln!(printer, "{}", style::info("no sessions"));
             }
             for (id, name) in sessions {
-                println!(
+                emitln!(
+                    printer,
                     "  {} {}",
                     format!("[{id}]").green().bold(),
                     name.yellow().bold()
@@ -371,7 +584,7 @@ async fn execute(ctx: &Context, line: &str) -> Result<bool, String> {
                 .select_session(id)
                 .await
                 .map_err(|_| "unknown session")?;
-            println!("{}", style::ok(&format!("active session: [{id}]")));
+            emitln!(printer, "{}", style::ok(&format!("active session: [{id}]")));
         }
         "socks" => {
             let addr: SocketAddr = args
@@ -385,7 +598,11 @@ async fn execute(ctx: &Context, line: &str) -> Result<bool, String> {
                     eprintln!("socks5: {err}");
                 }
             });
-            println!("{}", style::ok(&format!("socks5 listening on {addr}")));
+            emitln!(
+                printer,
+                "{}",
+                style::ok(&format!("socks5 listening on {addr}"))
+            );
         }
         "forward" => {
             if args.len() != 2 {
@@ -396,7 +613,8 @@ async fn execute(ctx: &Context, line: &str) -> Result<bool, String> {
                 .add_local_listener(args[0].to_string(), args[1].to_string())
                 .await
                 .map_err(|err| err.to_string())?;
-            println!(
+            emitln!(
+                printer,
                 "{}",
                 style::ok(&format!(
                     "forward #{id}: {} -> {}",
@@ -426,7 +644,8 @@ async fn execute(ctx: &Context, line: &str) -> Result<bool, String> {
                 })
                 .await
                 .map_err(|err| err.to_string())?;
-            println!(
+            emitln!(
+                printer,
                 "{}",
                 style::ok(&format!(
                     "listener #{id} requested on agent: {} -> {}",
@@ -437,7 +656,8 @@ async fn execute(ctx: &Context, line: &str) -> Result<bool, String> {
         }
         "listener_list" => {
             for (id, bind, target) in ctx.engine.list_listeners().await {
-                println!(
+                emitln!(
+                    printer,
                     "  {} {} {} {}",
                     format!("[{id}]").green().bold(),
                     bind.cyan(),
@@ -455,7 +675,7 @@ async fn execute(ctx: &Context, line: &str) -> Result<bool, String> {
             if !ctx.engine.stop_listener(id).await {
                 return Err("unknown listener".into());
             }
-            println!("{}", style::ok(&format!("stopped listener #{id}")));
+            emitln!(printer, "{}", style::ok(&format!("stopped listener #{id}")));
         }
         "connect_agent" => {
             let addr: SocketAddr = args
@@ -479,7 +699,8 @@ async fn execute(ctx: &Context, line: &str) -> Result<bool, String> {
                 .attach(stream, &ctx.identity, &ctx.psk, Some("bind-agent".into()))
                 .await
                 .map_err(|err| err.to_string())?;
-            println!(
+            emitln!(
+                printer,
                 "{}",
                 style::ok(&format!("connected to bind agent (session {id})"))
             );
@@ -495,7 +716,8 @@ async fn execute(ctx: &Context, line: &str) -> Result<bool, String> {
                 .await
                 .ok_or("no active session")?;
             ctx.engine.routes.lock().await.add(network, prefix, sid);
-            println!(
+            emitln!(
+                printer,
                 "{}",
                 style::ok(&format!("route {} -> [{}]", args[0].cyan(), sid))
             );
@@ -508,14 +730,16 @@ async fn execute(ctx: &Context, line: &str) -> Result<bool, String> {
             if !ctx.engine.routes.lock().await.remove(network, prefix) {
                 return Err("unknown route".into());
             }
-            println!(
+            emitln!(
+                printer,
                 "{}",
                 style::ok(&format!("removed route {}", args[0].cyan()))
             );
         }
         "routes" => {
             for (network, prefix, sid) in ctx.engine.routes.lock().await.list() {
-                println!(
+                emitln!(
+                    printer,
                     "  {} {} [{}]",
                     format!("{network}/{prefix}").cyan(),
                     "->".dimmed(),
@@ -527,7 +751,7 @@ async fn execute(ctx: &Context, line: &str) -> Result<bool, String> {
             if !ctx.engine.stop_proxy_tun().await {
                 return Err("tun is not running".into());
             }
-            println!("{}", style::ok("tun stopped"));
+            emitln!(printer, "{}", style::ok("tun stopped"));
         }
         "quit" | "exit" => return Ok(true),
         other => return Err(format!("unknown command '{other}' (try 'help')")),
