@@ -1,15 +1,19 @@
 @echo off
-REM Easy entry point for Tunooli on Windows.
-if "%~1"=="proxy" (
-  shift
-  tunooli-proxy.exe %*
-  exit /b %ERRORLEVEL%
-)
-if "%~1"=="agent" (
-  shift
-  tunooli-agent.exe %*
-  exit /b %ERRORLEVEL%
-)
+if /I "%~1"=="proxy" goto proxy
+if /I "%~1"=="agent" goto agent
+goto usage
+
+:proxy
+shift
+tunooli-proxy.exe %*
+exit /b %ERRORLEVEL%
+
+:agent
+shift
+tunooli-agent.exe %*
+exit /b %ERRORLEVEL%
+
+:usage
 echo Tunooli - profile-driven reverse tunneling (proxy + agent)
 echo.
 echo Quick start:
