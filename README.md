@@ -8,15 +8,15 @@ Ligolo-ng's operational model (proxy + agent, console, TUN routing, chained pivo
 
 ```sh
 # Terminal 1 — proxy (prints PSK + SERVER_KEY; auto-generates both)
-sudo ./tunooli proxy --socks 127.0.0.1:1080
+sudo ./Tunooli proxy --socks 127.0.0.1:1080
 
 # Terminal 2 — agent (paste PSK and SERVER_KEY)
-./tunooli agent -c <proxy-ip>:443 -p <PSK> --pin <SERVER_KEY>
+./Tunooli agent -c <proxy-ip>:443 -p <PSK> --pin <SERVER_KEY>
 ```
 
-Point tools at `127.0.0.1:1080` (SOCKS5). `./tunooli` builds release binaries automatically on first run.
+Point tools at `127.0.0.1:1080` (SOCKS5). `./Tunooli` builds release binaries automatically on first run (lowercase `./tunooli` alias is kept for convenience).
 
-**No root?** Use an unprivileged port on both sides: `./tunooli proxy -l 0.0.0.0:8443 --socks 127.0.0.1:1080` and `./tunooli agent -c <proxy-ip>:8443 ...`. Alternatively grant the capability once: `sudo setcap cap_net_bind_service=+ep ./target/release/tunooli-proxy` (Linux), then bind 443 without sudo.
+**No root?** Use an unprivileged port on both sides: `./Tunooli proxy -l 0.0.0.0:8443 --socks 127.0.0.1:1080` and `./Tunooli agent -c <proxy-ip>:8443 ...`. Alternatively grant the capability once: `sudo setcap cap_net_bind_service=+ep ./target/release/tunooli-proxy` (Linux), then bind 443 without sudo.
 
 For a local lab without TLS: add `--carrier ws` to both commands.
 
@@ -25,9 +25,9 @@ For a local lab without TLS: add `--carrier ws` to both commands.
 **L3 / TUN (like ligolo-ng, unprivileged agent):**
 ```sh
 # On the proxy (needs root / CAP_NET_ADMIN)
-sudo ./tunooli proxy --tun tunooli0 --tun-addr 10.10.0.1/30 --route 10.0.0.0/24 --socks 127.0.0.1:1080
+sudo ./Tunooli proxy --tun tunooli0 --tun-addr 10.10.0.1/30 --route 10.0.0.0/24 --socks 127.0.0.1:1080
 # On the target (no root, no TUN)
-./tunooli agent -c <proxy-ip>:443 -p <PSK> --pin <SERVER_KEY>
+./Tunooli agent -c <proxy-ip>:443 -p <PSK> --pin <SERVER_KEY>
 # Or in the console: route_add 10.0.0.0/24
 ```
 Proxy owns the TUN interface; the agent runs a pure-Rust `smoltcp` userspace TCP/IP stack with AnyIP, turning raw IP packets into real outbound connections. No agent privileges or system routes on the target.
@@ -36,13 +36,13 @@ Proxy owns the TUN interface; the agent runs a pure-Rust `smoltcp` userspace TCP
 ```
 proxy console: session 1
 proxy console: listener_add 0.0.0.0:11601 127.0.0.1:443
-agent B:       ./tunooli agent -c <agent-A-ip>:11601 -p <PSK> --pin <SERVER_KEY>
+agent B:       ./Tunooli agent -c <agent-A-ip>:11601 -p <PSK> --pin <SERVER_KEY>
 ```
 Repeat `session 2; listener_add ...` for 3+ hops. Verified live with a 3-hop chain.
 
 **Agent bind mode (proxy dials agent):**
 ```sh
-./tunooli agent -b 0.0.0.0:11601 -p <PSK> --pin <SERVER_KEY> --name label
+./Tunooli agent -b 0.0.0.0:11601 -p <PSK> --pin <SERVER_KEY> --name label
 # proxy console: connect_agent <agent-ip>:11601
 ```
 
@@ -86,7 +86,7 @@ tools ──SOCKS5 / TUN──▶ tunooli-proxy ──(profile-shaped H3 or WS)�
 
 ## Prebuilt binaries
 
-Release `v0.1.0` on this private repo contains per-platform archives with both binaries, the `./tunooli` / `tunooli.bat` launcher, `profiles/`, `decoy/`, and docs:
+Release `v0.1.0` on this private repo contains per-platform archives with both binaries, the `./tunooli` / `Tunooli.bat` launcher, `profiles/`, `decoy/`, and docs:
 
 | Archive | Platform |
 |---|---|

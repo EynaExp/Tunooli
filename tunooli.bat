@@ -17,7 +17,7 @@ exit /b %ERRORLEVEL%
 echo Tunooli - profile-driven reverse tunneling (proxy + agent)
 echo.
 echo Quick start:
-echo   tunooli.bat proxy --socks 127.0.0.1:1080
-echo   tunooli.bat agent -c ^<proxy-ip^>:443 -p ^<PSK^> --pin ^<SERVER_KEY^>
+echo   Tunooli.bat proxy --socks 127.0.0.1:1080
+echo   Tunooli.bat agent -c ^<proxy-ip^>:443 -p ^<PSK^> --pin ^<SERVER_KEY^>
 echo.
 echo Run tunooli-proxy.exe --help or tunooli-agent.exe --help for all flags.

@@ -150,7 +150,7 @@ pub fn bottom_bar(last: &str) -> String {
 
 pub fn credential_box(addr: &str, carrier: &str, psk: &str, server_key: &str) {
     let line = "─".repeat(56);
-    println!("{}", format!("┌─ Tunooli proxy {line}").cyan().dimmed());
+    println!("{}", format!("┌─ Tunooli {line}").cyan().dimmed());
     println!(
         "{} {} {}",
         "│".cyan().dimmed(),
