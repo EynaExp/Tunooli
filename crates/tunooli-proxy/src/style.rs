@@ -98,27 +98,12 @@ impl<'a> MakeWriter<'a> for StatusWriter {
 }
 
 pub fn banner() {
-    let art = [
-        r#"  ______            __  __"#,
-        r#" /_  __/___  ____ _/ /_/ /_  ___"#,
-        r#"  / / / __ \/ __ `/ __/ __ \/ _ \"#,
-        r#" / / / /_/ / /_/ / /_/ /_/ /  __/"#,
-        r#"/_/  \____/\__,_/\__/_/ /_/\___/"#,
-    ];
-    let colors = [
-        |s: &str| s.cyan().bold().to_string(),
-        |s: &str| s.cyan().to_string(),
-        |s: &str| s.blue().to_string(),
-        |s: &str| s.magenta().to_string(),
-        |s: &str| s.magenta().bold().to_string(),
-    ];
-    for (line, paint) in art.iter().zip(colors.iter()) {
-        println!("{}", paint(line));
-    }
     println!(
-        "  {} {}",
-        "profile-driven reverse tunneling".dimmed(),
-        format!("v{}", env!("CARGO_PKG_VERSION")).yellow().bold()
+        "  {} {} {} {}",
+        "Tunooli".cyan().bold(),
+        format!("v{}", env!("CARGO_PKG_VERSION")).yellow().bold(),
+        "│".dimmed(),
+        "profile-driven stealth reverse tunneling".dimmed()
     );
 }
 
